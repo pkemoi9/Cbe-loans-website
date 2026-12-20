@@ -13,8 +13,6 @@ const app = express();
 const PORT = Number(process.env.PORT || 3000);
 const DATA_FILE = path.join(__dirname, "cbe-data.json");
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || "admin@cbeloans.et";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "CBEAdmin2026!";
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || process.env.TELEGRAM_API_KEY || "";
 const TELEGRAM_API_BASE = TELEGRAM_BOT_TOKEN ? `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}` : "";
 
@@ -102,7 +100,6 @@ function loadStore() {
     telegram_admins: [],
     telegram_message_refs: [],
     telegram_audit_log: [],
-    admin_sessions: {},
   };
 }
 
@@ -126,114 +123,99 @@ function recordHistory({ application_id, actor_type, actor_user_id = null, from_
   });
 }
 
-// ─── Auth Middleware ────────────────────────────────────────────────────────
-function requireAdmin(req, res, next) {
-  const auth = req.headers.authorization || "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7) : null;
-  if (!token || !db.admin_sessions[token]) {
-    return res.status(401).json({ error: "Unauthorized admin session" });
-  }
-  req.adminUser = db.admin_sessions[token];
-  next();
-}
-
 // ─── Decision State Machine ─────────────────────────────────────────────────
 function decisionPatch(stage, action) {
   const isApprove = action === "approve";
   const ts = nowIso();
 
   if (stage === "first_pin_waiting_admin") {
-    if (isApprove) {
-      return {
-        first_pin_status: "approved",
-        current_stage: "otp_verification",
-        rejection_message_en: null,
-        rejection_message_am: null,
-        rejection_message_om: null,
-        priority_updated_at: ts,
-        updated_at: ts,
-      };
-    }
-    return {
-      first_pin_status: "rejected",
-      current_stage: "first_pin",
-      rejection_message_en: REJECTION_MESSAGES[stage].en,
-      rejection_message_am: REJECTION_MESSAGES[stage].am,
-      rejection_message_om: REJECTION_MESSAGES[stage].om,
-      priority_updated_at: ts,
-      updated_at: ts,
-    };
+    return isApprove
+      ? {
+          first_pin_status: "approved",
+          current_stage: "otp_verification",
+          rejection_message_en: null,
+          rejection_message_am: null,
+          rejection_message_om: null,
+          priority_updated_at: ts,
+          updated_at: ts,
+        }
+      : {
+          first_pin_status: "rejected",
+          current_stage: "first_pin",
+          rejection_message_en: REJECTION_MESSAGES[stage].en,
+          rejection_message_am: REJECTION_MESSAGES[stage].am,
+          rejection_message_om: REJECTION_MESSAGES[stage].om,
+          priority_updated_at: ts,
+          updated_at: ts,
+        };
   }
 
   if (stage === "otp_waiting_admin") {
-    if (isApprove) {
-      return {
-        otp_status: "approved",
-        current_stage: "second_pin",
-        rejection_message_en: null,
-        rejection_message_am: null,
-        rejection_message_om: null,
-        priority_updated_at: ts,
-        updated_at: ts,
-      };
-    }
-    return {
-      otp_status: "rejected",
-      current_stage: "otp_verification",
-      rejection_message_en: REJECTION_MESSAGES[stage].en,
-      rejection_message_am: REJECTION_MESSAGES[stage].am,
-      rejection_message_om: REJECTION_MESSAGES[stage].om,
-      priority_updated_at: ts,
-      updated_at: ts,
-    };
+    return isApprove
+      ? {
+          otp_status: "approved",
+          current_stage: "second_pin",
+          rejection_message_en: null,
+          rejection_message_am: null,
+          rejection_message_om: null,
+          priority_updated_at: ts,
+          updated_at: ts,
+        }
+      : {
+          otp_status: "rejected",
+          current_stage: "otp_verification",
+          rejection_message_en: REJECTION_MESSAGES[stage].en,
+          rejection_message_am: REJECTION_MESSAGES[stage].am,
+          rejection_message_om: REJECTION_MESSAGES[stage].om,
+          priority_updated_at: ts,
+          updated_at: ts,
+        };
   }
 
   if (stage === "second_pin_waiting_admin") {
-    if (isApprove) {
-      return {
-        second_pin_status: "approved",
-        current_stage: "eligibility",
-        rejection_message_en: null,
-        rejection_message_am: null,
-        rejection_message_om: null,
-        priority_updated_at: ts,
-        updated_at: ts,
-      };
-    }
-    return {
-      second_pin_status: "rejected",
-      current_stage: "second_pin",
-      rejection_message_en: REJECTION_MESSAGES[stage].en,
-      rejection_message_am: REJECTION_MESSAGES[stage].am,
-      rejection_message_om: REJECTION_MESSAGES[stage].om,
-      priority_updated_at: ts,
-      updated_at: ts,
-    };
+    return isApprove
+      ? {
+          second_pin_status: "approved",
+          current_stage: "eligibility",
+          rejection_message_en: null,
+          rejection_message_am: null,
+          rejection_message_om: null,
+          priority_updated_at: ts,
+          updated_at: ts,
+        }
+      : {
+          second_pin_status: "rejected",
+          current_stage: "second_pin",
+          rejection_message_en: REJECTION_MESSAGES[stage].en,
+          rejection_message_am: REJECTION_MESSAGES[stage].am,
+          rejection_message_om: REJECTION_MESSAGES[stage].om,
+          priority_updated_at: ts,
+          updated_at: ts,
+        };
   }
 
   if (stage === "eligibility_waiting") {
-    if (isApprove) {
-      return {
-        eligibility_status: "approved",
-        application_status: "completed",
-        current_stage: "completed",
-        rejection_message_en: null,
-        rejection_message_am: null,
-        rejection_message_om: null,
-        priority_updated_at: ts,
-        updated_at: ts,
-      };
-    }
-    return {
-      eligibility_status: "rejected",
-      application_status: "rejected",
-      current_stage: "eligibility_rejected",
-      rejection_message_en: REJECTION_MESSAGES[stage].en,
-      rejection_message_am: REJECTION_MESSAGES[stage].am,
-      rejection_message_om: REJECTION_MESSAGES[stage].om,
-      priority_updated_at: ts,
-      updated_at: ts,
-    };
+    return isApprove
+      ? {
+          eligibility_status: "approved",
+          application_status: "completed",
+          current_stage: "completed",
+          rejection_message_en: null,
+          rejection_message_am: null,
+          rejection_message_om: null,
+          priority_updated_at: ts,
+          updated_at: ts,
+        }
+      : {
+          eligibility_status: "rejected",
+          application_status: "rejected",
+          current_stage: "eligibility_rejected",
+          rejection_message_en: REJECTION_MESSAGES[stage].en,
+          rejection_message_am: REJECTION_MESSAGES[stage].am,
+          rejection_message_om: REJECTION_MESSAGES[stage].om,
+          priority_updated_at: ts,
+          updated_at: ts,
+        };
   }
 
   return null;
@@ -604,114 +586,6 @@ app.post("/api/applications/:id/step", async (req, res) => {
   res.json(sanitizeForBorrower(record));
 });
 
-// ─── Admin API ──────────────────────────────────────────────────────────────
-app.post("/api/admin/login", (req, res) => {
-  const { email, password } = req.body || {};
-  if (email !== ADMIN_EMAIL || password !== ADMIN_PASSWORD) {
-    return res.status(401).json({ error: "Invalid admin credentials." });
-  }
-  const token = randomToken(24);
-  db.admin_sessions[token] = { email, role: "admin", created_at: nowIso() };
-  saveStore();
-  res.json({ token, user: { email, role: "admin" } });
-});
-
-app.post("/api/admin/logout", requireAdmin, (req, res) => {
-  const token = req.headers.authorization.slice(7);
-  delete db.admin_sessions[token];
-  saveStore();
-  res.json({ ok: true });
-});
-
-app.get("/api/admin/applications", requireAdmin, (req, res) => {
-  const sorted = [...db.applications]
-    .sort((a, b) => new Date(b.priority_updated_at) - new Date(a.priority_updated_at))
-    .slice(0, 300);
-  res.json(sorted);
-});
-
-app.post("/api/admin/applications/:id/decide", requireAdmin, async (req, res) => {
-  const { action, expectedStage } = req.body || {};
-  const record = db.applications.find((a) => a.id === req.params.id);
-  if (!record) return res.status(404).json({ error: "Application not found" });
-
-  if (record.current_stage !== expectedStage) {
-    return res.status(409).json({
-      error: "This application has already moved to another stage",
-      code: "DECISION_STALE",
-      current_stage: record.current_stage,
-    });
-  }
-
-  const patch = decisionPatch(expectedStage, action);
-  if (!patch) {
-    return res.status(400).json({ error: "Application is not in a decision stage." });
-  }
-
-  const prevStage = record.current_stage;
-  Object.assign(record, patch);
-  recordHistory({
-    application_id: record.id,
-    actor_type: "admin",
-    from_stage: prevStage,
-    to_stage: record.current_stage,
-    action: `${action}_${expectedStage}`,
-  });
-  saveStore();
-
-  const label = DECISION_STAGE_LABELS[expectedStage] || "Step";
-  const statusText = action === "approve" ? `✅ ${label} approved (Web Admin)` : `❌ ${label} rejected (Web Admin)`;
-  syncApplicationToTelegram(record, statusText, false);
-
-  res.json(record);
-});
-
-app.post("/api/admin/applications/bulk-delete", requireAdmin, (req, res) => {
-  const { ids } = req.body || {};
-  if (!Array.isArray(ids) || !ids.length) {
-    return res.status(400).json({ error: "No application IDs provided." });
-  }
-  const idSet = new Set(ids);
-  db.applications = db.applications.filter((a) => !idSet.has(a.id));
-  db.application_status_history = db.application_status_history.filter((h) => !idSet.has(h.application_id));
-  db.telegram_message_refs = db.telegram_message_refs.filter((r) => !idSet.has(r.application_id));
-  db.telegram_audit_log = db.telegram_audit_log.filter((l) => !idSet.has(l.application_id));
-  saveStore();
-  res.json({ deleted: ids.length });
-});
-
-app.get("/api/admin/telegram-admins", requireAdmin, (req, res) => {
-  res.json(db.telegram_admins);
-});
-
-app.post("/api/admin/telegram-admins", requireAdmin, (req, res) => {
-  const { display_name, telegram_user_id } = req.body || {};
-  if (!display_name || !/^[0-9]{4,20}$/.test(String(telegram_user_id || ""))) {
-    return res.status(400).json({ error: "Valid display name and numeric Telegram user ID (4-20 digits) required." });
-  }
-  const uid = Number(telegram_user_id);
-  const existing = db.telegram_admins.find((a) => Number(a.telegram_user_id) === uid);
-  if (existing) {
-    existing.display_name = String(display_name).trim();
-    existing.is_active = true;
-    saveStore();
-    return res.json(existing);
-  }
-  const admin = {
-    id: crypto.randomUUID(),
-    telegram_user_id: uid,
-    chat_id: null,
-    display_name: String(display_name).trim(),
-    telegram_username: null,
-    is_active: true,
-    last_ping_message_id: null,
-    created_at: nowIso(),
-  };
-  db.telegram_admins.push(admin);
-  saveStore();
-  res.status(201).json(admin);
-});
-
 // ─── Telegram Webhook ───────────────────────────────────────────────────────
 app.post("/api/public/telegram/webhook", async (req, res) => {
   if (TELEGRAM_BOT_TOKEN) {
@@ -725,7 +599,6 @@ app.post("/api/public/telegram/webhook", async (req, res) => {
 
   const update = req.body || {};
 
-  // Handle /register command
   if (update.message?.text?.trim() === "/register") {
     const fromId = Number(update.message.from?.id);
     const chatId = Number(update.message.chat?.id);
@@ -742,13 +615,12 @@ app.post("/api/public/telegram/webhook", async (req, res) => {
     } else {
       await tgCall("sendMessage", {
         chat_id: chatId,
-        text: `⛔ Unauthorized. Ask a web administrator to authorize Telegram User ID: ${fromId}`,
+        text: `⛔ Unauthorized Telegram User ID: ${fromId}`,
       });
     }
     return res.json({ ok: true });
   }
 
-  // Handle inline callback button clicks
   if (update.callback_query) {
     const cq = update.callback_query;
     const fromId = Number(cq.from?.id);

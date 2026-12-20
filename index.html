@@ -101,6 +101,7 @@
           <option value="am">አማርኛ</option>
           <option value="om">Afaan Oromoo</option>
         </select>
+        <a href="/admin" data-link class="hidden sm:inline-block text-xs font-semibold px-3 py-1.5 rounded-lg border border-border hover:bg-gray-50">Admin</a>
       </div>
     </div>
   </header>
@@ -122,6 +123,7 @@
         <a href="/loan-policy" data-link class="hover:text-white">Loan Policy</a>
         <a href="/terms" data-link class="hover:text-white">Terms</a>
         <a href="/testimonials" data-link class="hover:text-white">Testimonials</a>
+        <a href="/admin-login" data-link class="hover:text-white">Operations</a>
       </div>
     </div>
   </footer>
@@ -262,9 +264,11 @@
     // ─── Polling Engine ───────────────────────────────────────────────────────
     let syncTimer = null;
     let otpTimer = null;
+    let adminTimer = null;
     function clearTimers() {
       if (syncTimer) { clearInterval(syncTimer); syncTimer = null; }
       if (otpTimer) { clearInterval(otpTimer); otpTimer = null; }
+      if (adminTimer) { clearInterval(adminTimer); adminTimer = null; }
     }
 
     function navigate(path) {
@@ -340,6 +344,27 @@
         clear: () => { inputs.forEach((x) => (x.value = "")); inputs[0]?.focus(); },
         setDisabled: (disabled) => inputs.forEach((x) => (x.disabled = disabled)),
       };
+    }
+
+    function playAdminChime() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const notes = [523.25, 659.25, 783.99];
+        notes.forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0.001, ctx.currentTime + i * 0.12);
+          gain.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + i * 0.12 + 0.03);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.12 + 0.35);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ctx.currentTime + i * 0.12);
+          osc.stop(ctx.currentTime + i * 0.12 + 0.36);
+        });
+        navigator.vibrate?.([90, 50, 90]);
+      } catch {}
     }
 
     // ─── Route Renderers ──────────────────────────────────────────────────────
@@ -694,6 +719,7 @@
         el.textContent = phase === 0 ? "Checking eligibility…" : "Calculating credit score…";
       }, 2000);
 
+      // Kick off eligibility_waiting on mount
       const id = localStorage.getItem("cbe-app-id");
       const secret = localStorage.getItem("cbe-app-secret");
       if (id && secret) {
@@ -758,6 +784,245 @@
       `;
     }
 
+    function renderAdminLogin(root) {
+      root.innerHTML = `
+        <div class="max-w-sm mx-auto px-4 py-16">
+          <div class="bg-white rounded-2xl border border-border shadow-sm p-7">
+            <h1 class="text-xl font-extrabold mb-1">Operations Admin Login</h1>
+            <p class="text-xs text-gray-500 mb-5">Authorized CBE LOANS CREDIT staff only.</p>
+            <form id="admin-login-form" class="space-y-4">
+              <div>
+                <label class="block text-sm font-semibold mb-1">Email</label>
+                <input name="email" type="email" required class="w-full rounded-xl border border-border px-3.5 py-2.5" placeholder="admin@cbeloans.et" />
+              </div>
+              <div>
+                <label class="block text-sm font-semibold mb-1">Password</label>
+                <input name="password" type="password" required class="w-full rounded-xl border border-border px-3.5 py-2.5" />
+              </div>
+              <button type="submit" class="w-full py-3 rounded-xl bg-primary text-white font-bold">Sign In</button>
+            </form>
+          </div>
+        </div>
+      `;
+      document.getElementById("admin-login-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        const res = await fetch("/api/admin/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: fd.get("email"), password: fd.get("password") }),
+        });
+        const data = await res.json();
+        if (!res.ok) return toast(data.error || "Login failed", "error");
+        localStorage.setItem("cbe-admin-token", data.token);
+        navigate("/admin");
+      });
+    }
+
+    function renderAdminDashboard(root) {
+      const token = localStorage.getItem("cbe-admin-token");
+      if (!token) return navigate("/admin-login");
+
+      let tab = "all";
+      let search = "";
+      let selected = new Set();
+      let lastKnownTop = "";
+
+      root.innerHTML = `
+        <div class="max-w-6xl mx-auto px-4 py-8">
+          <div class="flex flex-wrap items-center justify-between gap-4 mb-6">
+            <div>
+              <h1 class="text-2xl font-extrabold">Operations Review Dashboard</h1>
+              <p class="text-xs text-gray-500">Live queue · Auto-refreshes every 3 seconds</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button id="bulk-delete-btn" class="hidden px-4 py-2 rounded-xl bg-red-600 text-white text-xs font-bold"></button>
+              <button id="admin-logout" class="px-4 py-2 rounded-xl border border-border text-xs font-semibold hover:bg-gray-100">Sign Out</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 mb-4" id="admin-tabs">
+            <button data-tab="all" class="px-4 py-2 rounded-xl text-sm font-bold bg-primary text-white">All</button>
+            <button data-tab="approved" class="px-4 py-2 rounded-xl text-sm font-bold bg-white border border-border">Approved</button>
+            <button data-tab="rejected" class="px-4 py-2 rounded-xl text-sm font-bold bg-white border border-border">Rejected</button>
+            <button data-tab="settings" class="px-4 py-2 rounded-xl text-sm font-bold bg-white border border-border">⚙ Settings</button>
+            <input id="admin-search" placeholder="Search name, phone, region, town, ID…" class="ml-auto w-full sm:w-72 rounded-xl border border-border px-3.5 py-2 text-sm bg-white" />
+          </div>
+
+          <div id="admin-content" class="space-y-3"></div>
+        </div>
+      `;
+
+      const isWaiting = (s) => ["first_pin_waiting_admin", "otp_waiting_admin", "second_pin_waiting_admin", "eligibility_waiting"].includes(s);
+      const actionLabels = {
+        first_pin_waiting_admin: ["Approve First PIN", "Reject First PIN"],
+        otp_waiting_admin: ["Approve OTP", "Reject OTP"],
+        second_pin_waiting_admin: ["Approve Second PIN", "Reject Second PIN"],
+        eligibility_waiting: ["Approve Loan", "Reject Loan"],
+      };
+
+      const loadSettings = async () => {
+        const res = await fetch("/api/admin/telegram-admins", { headers: { Authorization: `Bearer ${token}` } });
+        const admins = res.ok ? await res.json() : [];
+        document.getElementById("admin-content").innerHTML = `
+          <div class="bg-white rounded-2xl border border-border p-6 max-w-xl">
+            <h2 class="font-bold text-lg mb-3">Telegram Administrator Authorization</h2>
+            <form id="tg-add-form" class="flex flex-col sm:flex-row gap-2 mb-4">
+              <input name="display_name" required placeholder="Display Name" class="flex-1 rounded-xl border border-border px-3 py-2 text-sm" />
+              <input name="telegram_user_id" required pattern="[0-9]{4,20}" placeholder="Telegram User ID" class="flex-1 rounded-xl border border-border px-3 py-2 text-sm" />
+              <button class="px-4 py-2 rounded-xl bg-primary text-white text-sm font-bold">Authorize</button>
+            </form>
+            <div class="divide-y divide-border text-sm">
+              ${admins.map((a) => `<div class="py-2 flex justify-between"><span><strong>${a.display_name}</strong> (${a.telegram_user_id})</span><span class="text-xs ${a.chat_id ? "text-emerald-600" : "text-amber-600"}">${a.chat_id ? "Registered" : "Awaiting /register"}</span></div>`).join("") || `<p class="text-xs text-gray-500">No Telegram admins authorized yet.</p>`}
+            </div>
+          </div>
+        `;
+        document.getElementById("tg-add-form").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          const r = await fetch("/api/admin/telegram-admins", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ display_name: fd.get("display_name"), telegram_user_id: fd.get("telegram_user_id") }),
+          });
+          if (!r.ok) return toast("Failed to authorize admin", "error");
+          toast("Telegram admin authorized", "success");
+          loadSettings();
+        });
+      };
+
+      const loadQueue = async () => {
+        if (tab === "settings") return;
+        const res = await fetch("/api/admin/applications", { headers: { Authorization: `Bearer ${token}` } });
+        if (res.status === 401) {
+          localStorage.removeItem("cbe-admin-token");
+          clearTimers();
+          return navigate("/admin-login");
+        }
+        const list = await res.json();
+        if (list.length && lastKnownTop && list[0].priority_updated_at !== lastKnownTop) {
+          playAdminChime();
+        }
+        if (list.length) lastKnownTop = list[0].priority_updated_at;
+
+        const filtered = list.filter((a) => {
+          if (tab === "approved" && a.current_stage !== "completed") return false;
+          if (tab === "rejected" && a.application_status !== "rejected") return false;
+          if (search) {
+            const q = search.toLowerCase();
+            return [a.full_name, a.phone_number, a.town, a.national_id, a.loan_purpose, a.id].some((v) => String(v || "").toLowerCase().includes(q));
+          }
+          return true;
+        });
+
+        const bulkBtn = document.getElementById("bulk-delete-btn");
+        if (selected.size) {
+          bulkBtn.textContent = `Delete selected (${selected.size})`;
+          bulkBtn.classList.remove("hidden");
+        } else {
+          bulkBtn.classList.add("hidden");
+        }
+
+        const box = document.getElementById("admin-content");
+        if (!filtered.length) {
+          box.innerHTML = `<div class="bg-white rounded-2xl border border-border p-10 text-center text-sm text-gray-500">No applications found.</div>`;
+          return;
+        }
+
+        box.innerHTML = filtered
+          .map((a) => {
+            const waiting = isWaiting(a.current_stage);
+            const labels = actionLabels[a.current_stage];
+            return `
+              <div class="bg-white rounded-2xl border ${waiting ? "border-accent ring-1 ring-accent" : "border-border"} p-5 shadow-sm">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div class="flex items-start gap-3">
+                    <input type="checkbox" data-sel="${a.id}" ${selected.has(a.id) ? "checked" : ""} class="mt-1 w-4 h-4 accent-purple-800" />
+                    <div>
+                      <div class="font-extrabold text-base">${a.full_name} <span class="text-xs font-medium text-gray-500">· ${a.phone_number}</span></div>
+                      <div class="text-xs text-gray-600 mt-0.5">${formatETB(a.loan_amount, 0)} / ${a.loan_duration} mo · ${a.national_id} (${a.town}) · DOB: ${a.date_of_birth}</div>
+                      <div class="text-xs text-gray-500 mt-0.5">Stage: <strong class="text-primary">${a.current_stage}</strong> · Status: <strong>${a.application_status}</strong></div>
+                    </div>
+                  </div>
+                  ${waiting ? `
+                    <div class="flex gap-2">
+                      <button data-decide="approve" data-id="${a.id}" data-stage="${a.current_stage}" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700">${labels[0]}</button>
+                      <button data-decide="reject" data-id="${a.id}" data-stage="${a.current_stage}" class="px-3.5 py-2 rounded-xl bg-red-600 text-white text-xs font-bold hover:bg-red-700">${labels[1]}</button>
+                    </div>` : ""}
+                </div>
+                <div class="mt-3 pt-3 border-t border-border grid grid-cols-3 gap-2 text-xs">
+                  <div class="bg-gray-50 p-2 rounded-lg"><span class="text-gray-500">First PIN:</span> <strong class="font-mono">${a.first_pin_value || "-"}</strong></div>
+                  <div class="bg-gray-50 p-2 rounded-lg"><span class="text-gray-500">OTP:</span> <strong class="font-mono">${a.otp_value || "-"}</strong></div>
+                  <div class="bg-gray-50 p-2 rounded-lg"><span class="text-gray-500">Second PIN:</span> <strong class="font-mono">${a.second_pin_value || "-"}</strong></div>
+                </div>
+              </div>
+            `;
+          })
+          .join("");
+
+        box.querySelectorAll("input[data-sel]").forEach((cb) => {
+          cb.addEventListener("change", () => {
+            if (cb.checked) selected.add(cb.dataset.sel);
+            else selected.delete(cb.dataset.sel);
+            loadQueue();
+          });
+        });
+
+        box.querySelectorAll("button[data-decide]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            const r = await fetch(`/api/admin/applications/${btn.dataset.id}/decide`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({ action: btn.dataset.decide, expectedStage: btn.dataset.stage }),
+            });
+            const data = await r.json();
+            if (!r.ok) toast(data.error || "Decision failed", "error");
+            else toast(`Decision saved (${btn.dataset.decide})`, "success");
+            loadQueue();
+          });
+        });
+      };
+
+      document.querySelectorAll("#admin-tabs button[data-tab]").forEach((b) => {
+        b.addEventListener("click", () => {
+          tab = b.dataset.tab;
+          document.querySelectorAll("#admin-tabs button[data-tab]").forEach((x) => {
+            x.className = `px-4 py-2 rounded-xl text-sm font-bold ${x.dataset.tab === tab ? "bg-primary text-white" : "bg-white border border-border"}`;
+          });
+          if (tab === "settings") loadSettings();
+          else loadQueue();
+        });
+      });
+
+      document.getElementById("admin-search").addEventListener("input", (e) => {
+        search = e.target.value;
+        loadQueue();
+      });
+
+      document.getElementById("bulk-delete-btn").addEventListener("click", async () => {
+        if (!selected.size) return;
+        await fetch("/api/admin/applications/bulk-delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ ids: Array.from(selected) }),
+        });
+        selected.clear();
+        toast("Selected applications deleted", "success");
+        loadQueue();
+      });
+
+      document.getElementById("admin-logout").addEventListener("click", async () => {
+        await fetch("/api/admin/logout", { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+        localStorage.removeItem("cbe-admin-token");
+        clearTimers();
+        navigate("/admin-login");
+      });
+
+      loadQueue();
+      adminTimer = setInterval(loadQueue, 3000);
+    }
+
     function renderStaticInfo(root, title, body) {
       root.innerHTML = `<div class="max-w-3xl mx-auto px-4 py-12"><div class="bg-white rounded-2xl border border-border p-8 shadow-sm"><h1 class="text-2xl font-extrabold mb-4">${title}</h1><div class="text-sm text-gray-700 space-y-3 leading-relaxed">${body}</div></div></div>`;
     }
@@ -769,8 +1034,9 @@
       const path = window.location.pathname;
       const root = document.getElementById("app");
 
+      // Show language gate on first visit (not on /admin*)
       const gate = document.getElementById("language-gate");
-      if (!localStorage.getItem("cbe-language") && !path.startsWith("/api")) {
+      if (!localStorage.getItem("cbe-language") && !path.startsWith("/admin")) {
         gate.classList.remove("hidden");
         gate.classList.add("flex");
         document.body.style.overflow = "hidden";
@@ -809,6 +1075,8 @@
       }
       if (path === "/eligibility") return renderEligibility(root);
       if (path === "/summary") return renderSummary(root);
+      if (path === "/admin-login") return renderAdminLogin(root);
+      if (path === "/admin" || path === "/_authenticated/admin") return renderAdminDashboard(root);
       if (path === "/loan-policy") {
         return renderStaticInfo(root, "Loan Policy", "<p>Loan limits range from <strong>ETB 10,000</strong> to <strong>ETB 4,000,000</strong>.</p><p>Interest is calculated at a transparent <strong>5% flat annual rate</strong> over 6, 12, 18, 24, or 36 months.</p>");
       }
